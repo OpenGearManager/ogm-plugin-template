@@ -1,0 +1,103 @@
+# The releases of every plugin repository. They call it from their release.yml; what differs
+# between plugins is in their ogm-plugin.toml (docs/RELEASES.md of ogm-sdk).
+#
+# The files wait in a draft release until all platforms are built, so nobody sees half a
+# release. If a job fails, delete the draft or run the failed jobs again.
+name: Plugin release
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # The tag of ogm-sdk whose ogm-plugin-release is used.
+  OGM_SDK_TAG: v0.1.0
+  TAG: ${{ github.ref_name }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      apt: ${{ steps.plan.outputs.apt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo install --locked --git https://github.com/OpenGearManager/ogm-sdk --tag "$OGM_SDK_TAG" ogm-plugin-release
+      # Fails if the tag is not the version of Cargo.toml.
+      - id: plan
+        run: ogm-plugin-release plan --tag "$TAG" >> "$GITHUB_OUTPUT"
+
+  draft:
+    needs: plan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # makes the draft
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # A version like 1.2.3-beta.1 must not become the latest release.
+          prerelease=false
+          if [[ "$TAG" == *-* ]]; then prerelease=true; fi
+          gh release view "$TAG" > /dev/null 2>&1 ||
+            gh release create "$TAG" --verify-tag --draft --prerelease="$prerelease" --title "$TAG" --generate-notes
+
+  build:
+    needs: [plan, draft]
+    strategy:
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.release_runner }}
+    permissions:
+      contents: write # adds files to the draft
+    env:
+      APT: ${{ needs.plan.outputs.apt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Linux' && needs.plan.outputs.apt != ''
+        run: sudo apt-get update && sudo apt-get install -y $APT
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      # No cache: what is released is built from nothing but this commit.
+      - run: cargo install --locked --git https://github.com/OpenGearManager/ogm-sdk --tag "$OGM_SDK_TAG" ogm-plugin-release
+      - run: ogm-plugin-release build --out dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release upload "$TAG" dist/* --clobber
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # publishes the draft
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo install --locked --git https://github.com/OpenGearManager/ogm-sdk --tag "$OGM_SDK_TAG" ogm-plugin-release
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release download "$TAG" --dir dist
+          parts=$(cd dist && ls part-*.json)
+          ogm-plugin-release finish dist
+          (cd dist && sha256sum --check SHA256SUMS)
+          gh release upload "$TAG" dist/ogm-plugin.json dist/SHA256SUMS --clobber
+          for part in $parts; do
+            gh release delete-asset "$TAG" "$part" --yes
+          done
+          gh release edit "$TAG" --draft=false

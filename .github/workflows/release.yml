@@ -1,0 +1,21 @@
+name: Release
+
+# A tag that is the version of Cargo.toml: v1.2.3 or v1.2.3-beta.1.
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plugin:
+    # Not for the template itself.
+    if: ${{ !github.event.repository.is_template }}
+    permissions:
+      contents: write # makes the release
+    uses: OpenGearManager/ogm-plugin-template/.github/workflows/plugin-release.yml@v1

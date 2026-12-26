@@ -1,0 +1,37 @@
+[package]
+name = "ogm-plugin-example"
+description = "A virtual lamp, to start an OpenGearManager plugin from"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+authors = ["OpenGearManager contributors"]
+repository = "https://github.com/OpenGearManager/ogm-plugin-template"
+publish = false
+
+# A loadable plugin library (cdylib) and a Rust library for the tests.
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+ogm-plugin-sdk = { git = "https://github.com/OpenGearManager/ogm-sdk", tag = "v0.1.0", version = "0.1.0" }
+serde_json = "1"
+
+[dev-dependencies]
+ogm-capabilities = { git = "https://github.com/OpenGearManager/ogm-sdk", tag = "v0.1.0", version = "0.1.0" }
+ogm-plugin-host = { git = "https://github.com/OpenGearManager/ogm-sdk", tag = "v0.1.0", version = "0.1.0" }
+ogm-plugin-release = { git = "https://github.com/OpenGearManager/ogm-sdk", tag = "v0.1.0", version = "0.1.0" }
+tokio = { version = "1", default-features = false, features = ["rt", "macros"] }
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# Keep debug builds small: line tables for our code, nothing for dependencies.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

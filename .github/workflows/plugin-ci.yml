@@ -1,0 +1,90 @@
+# The CI of every plugin repository. They call it from their ci.yml; what differs between
+# plugins is in their ogm-plugin.toml (docs/RELEASES.md of ogm-sdk).
+name: Plugin CI
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # The tag of ogm-sdk whose ogm-plugin-release is used.
+  OGM_SDK_TAG: v0.1.0
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      apt: ${{ steps.plan.outputs.apt }}
+      e2e: ${{ steps.plan.outputs.e2e }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component rustfmt && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: plan
+      - run: cargo fmt --all --check
+      - run: cargo install --locked --git https://github.com/OpenGearManager/ogm-sdk --tag "$OGM_SDK_TAG" ogm-plugin-release
+      - id: plan
+        run: ogm-plugin-release plan >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.ci_runner }}
+    env:
+      APT: ${{ needs.plan.outputs.apt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Linux' && needs.plan.outputs.apt != ''
+        run: sudo apt-get update && sudo apt-get install -y $APT
+      - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+      - run: cargo test --locked --workspace
+
+  # Tests with the daemon of the main repository, for plugins that have some.
+  e2e:
+    needs: plan
+    if: needs.plan.outputs.e2e != ''
+    runs-on: ubuntu-latest
+    env:
+      APT: ${{ needs.plan.outputs.apt }}
+      E2E: ${{ needs.plan.outputs.e2e }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: needs.plan.outputs.apt != ''
+        run: sudo apt-get update && sudo apt-get install -y $APT
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: e2e
+      - run: cargo fmt --manifest-path "$E2E" --check
+      - run: cargo clippy --manifest-path "$E2E" --all-targets -- -D warnings
+      - run: cargo test --manifest-path "$E2E"
+
+  licenses:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
+        with:
+          tool: cargo-deny
+      - run: cargo deny check

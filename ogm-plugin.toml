@@ -1,0 +1,7 @@
+# What this plugin is and what its releases contain. Format: docs/RELEASES.md of ogm-sdk.
+# tests/release.rs compares it with the plugin's own manifest.
+id = "example"
+name = "Example"
+description = "A virtual lamp, to start a plugin from"
+usb_ids = []
+platforms = ["linux-x86_64", "windows-x86_64"]
